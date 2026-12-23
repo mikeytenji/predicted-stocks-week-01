@@ -229,6 +229,7 @@ class Venue:
     def call(self, method, path, body=None):
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(API + path, data=data, method=method)
+        req.add_header("User-Agent", "Mozilla/5.0")
         req.add_header("Authorization", "Bearer " + self.key)
         if data:
             req.add_header("Content-Type", "application/json")
