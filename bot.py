@@ -44,6 +44,7 @@ Environment:
 """
 
 import argparse
+import http.client
 import json
 import math
 import os
@@ -233,15 +234,26 @@ class Venue:
         req.add_header("Authorization", "Bearer " + self.key)
         if data:
             req.add_header("Content-Type", "application/json")
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", "replace")
+        last_exc = None
+        for attempt in range(4):
             try:
-                return exc.code, json.loads(raw)
-            except ValueError:
-                return exc.code, {"raw": raw[:400]}
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    return resp.status, json.loads(
+                        resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                raw = exc.read().decode("utf-8", "replace")
+                try:
+                    return exc.code, json.loads(raw)
+                except ValueError:
+                    return exc.code, {"raw": raw[:400]}
+            except (http.client.IncompleteRead,
+                    http.client.RemoteDisconnected, urllib.error.URLError,
+                    ConnectionError, TimeoutError) as exc:
+                last_exc = exc
+                if method != "GET":
+                    break
+                time.sleep(1.5 * (attempt + 1))
+        raise RuntimeError("venue transport: " + repr(last_exc))
 
     def account(self):
         status, body = self.call("GET", "/v1/account")
@@ -274,11 +286,14 @@ class Venue:
 
     def stock_instruments(self):
         symbols, cursor = {}, None
-        for _ in range(20):
-            path = "/v1/instruments?asset_class=stock&limit=200"
+        for _ in range(40):
+            path = "/v1/instruments?asset_class=stock&limit=100"
             if cursor:
                 path += "&cursor=" + cursor
-            status, body = self.call("GET", path)
+            try:
+                status, body = self.call("GET", path)
+            except RuntimeError:
+                break
             if status != 200:
                 break
             for item in body.get("items", []):
